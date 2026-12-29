@@ -4,6 +4,12 @@
 
 [Benchmark report](BENCHMARK.md) · [Raw trials](results/raw.csv) · [Design and exceptions](DECISIONS.md) · [Notices](notices/README.md) · [State](STATE.md)
 
+## Automatic growth results
+
+On an Apple M5 with four workers, Blood led the pinned C++ map in all 24 [native growth comparisons](results/growth.md). Geometric mean throughput reached 1.88× C++ after two doublings and 1.75× after six. When timing included the import and workers continued directly into the next operations, the ratio was 1.90×. No trial called `repack`.
+
+The [presized regression check](results/regression.md) found four lower four-worker medians against the previous Blood build. The largest loss was 5.36% on hot writes. See [growth-call latency](results/pauses.md) and [memory limits](#after-automatic-growth) before sizing a table.
+
 ## Run locally
 
 Run from this directory. The tested system used macOS on Apple Silicon and Blood 0.0.25, store e480e909. Make uses eight Blood pool workers. Set BLOOD to the compiler path if needed.
@@ -84,12 +90,10 @@ The target must be at least the previous base capacity. Shard count is unchanged
 
 ```sh
 make fetch
-make validate
-make stock
 make bench
 make growth
 make regression
 make report
 ```
 
-The checkout is present locally. A new checkout needs Git and network access. Make verifies the commit and tracked diff. Use Apple Clang and ar for the optional targets. Run these commands serially. `make guard` forces version retirement and window exhaustion in separate test builds. `make growth` interleaves the current table, previous table and C++ under the same driver. `make regression` checks presized performance and growth-call latency against the previous build. `make bench` includes test, validate and stock runs. The separate stock command is optional. It writes stock JSON again. The sweep checks local CPU load with ps, then waits if another compute job is active. Run it where ps can list processes. Re-running overwrites result files. `make report` reads saved raw files and regenerates Markdown, CSV and SVG without C++. The narrative in BENCHMARK.md describes the recorded run. See the [previous version](prior/BENCHMARK.md) and [archived baseline](baseline/BENCHMARK.md).
+A fresh clone excludes the upstream C++ source. For comparisons, run `make fetch` with Git and network access. It checks out the pinned revision in `comparison/upstream/` and verifies the commit and tracked diff. The Blood demo, correctness tests and saved reports work without this checkout. Use Apple Clang and ar for the optional targets. Run these commands serially. `make guard` forces version retirement and window exhaustion in separate test builds. `make growth` interleaves the current table, previous table and C++ under the same driver. `make regression` checks presized performance and growth-call latency against the previous build. `make bench` includes test, validate and stock runs. Use `make stock` to rerun only the upstream benchmark. The sweep checks local CPU load with ps, then waits if another compute job is active. Run it where ps can list processes. Re-running overwrites result files. `make report` reads saved raw files and regenerates Markdown, CSV and SVG without C++. The narrative in BENCHMARK.md describes the recorded run. See the [previous version](prior/BENCHMARK.md) and [archived baseline](baseline/BENCHMARK.md).
