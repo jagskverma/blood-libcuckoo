@@ -1,0 +1,16 @@
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+arm64
+blood 0.0.25 (store vintage #e480e909)
+Apple clang version 21.0.0 (clang-2100.1.1.101)
+Target: arm64-apple-darwin27.2.0
+Thread model: posix
+InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
+ffd968880e11a48873ed30295d2d2e062137d378
+hw.model: Mac17,2
+hw.memsize: 25769803776
+hw.ncpu: 10
+machdep.cpu.brand_string: Apple M5
+Blood: --release --opt 3, BLOOD_THREADS=8
+Apple Clang: -std=c++17 -O3 -DNDEBUG -pthread

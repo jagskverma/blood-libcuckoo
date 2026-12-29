@@ -1,0 +1,6 @@
+# Performance revision • 29 December 2026
+
+- Complete locally. The original source and results remain under baseline/. The revised pure Blood library uses version validation before growth, a mutex after redirection, earlier growth on blocked inserts and a 512-shard cap in reserve. Optional repack requires exclusive access. The original C++ checkout remains pinned to ffd968880e11a48873ed30295d2d2e062137d378.
+- Verified 24 release seeds, six per sanitizer, four forced-retirement seeds, native adapter parity and all experimental builds. Measured 1,008 matched, 336 native-loop, 336 diagnostic, 112 repack, 21 memory and 48 stock runs including warm-ups.
+- Blood led 48/48 matched cells and 16/16 presized native controls. Four-worker matched throughput ratio was 1.65× by geometric mean. Post-growth without maintenance was 0.96×. With the repack pause included, 1.57× and 7/8 wins. Full results and caveats are in BENCHMARK.md.
+- Remaining work for a future revision is to recover uniform post-growth performance without quiescence or higher memory. The release retains the initial array after expansion. Archive results before a new run. Run make bench, make diagnose, make repack and make report serially.

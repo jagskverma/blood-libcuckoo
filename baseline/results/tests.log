@@ -1,0 +1,49 @@
+occupied=3686/4096 moved=380
+starting seed=1
+passed seed=1 parts=64 keys=21856 doubles=384 moves=7946
+starting seed=2
+passed seed=2 parts=1 keys=21856 doubles=12 moves=6549
+starting seed=3
+passed seed=3 parts=64 keys=21856 doubles=384 moves=7770
+starting seed=4
+passed seed=4 parts=1 keys=21856 doubles=12 moves=6263
+starting seed=5
+passed seed=5 parts=64 keys=21856 doubles=384 moves=7780
+starting seed=6
+passed seed=6 parts=1 keys=21856 doubles=12 moves=6327
+starting seed=7
+passed seed=7 parts=64 keys=21856 doubles=384 moves=7896
+starting seed=8
+passed seed=8 parts=1 keys=21856 doubles=12 moves=6349
+starting seed=9
+passed seed=9 parts=64 keys=21856 doubles=384 moves=7756
+starting seed=10
+passed seed=10 parts=1 keys=21856 doubles=12 moves=6356
+starting seed=11
+passed seed=11 parts=64 keys=21856 doubles=384 moves=7754
+starting seed=12
+passed seed=12 parts=1 keys=21856 doubles=12 moves=6528
+starting seed=13
+passed seed=13 parts=64 keys=21856 doubles=384 moves=7860
+starting seed=14
+passed seed=14 parts=1 keys=21856 doubles=12 moves=6474
+starting seed=15
+passed seed=15 parts=64 keys=21856 doubles=384 moves=7760
+starting seed=16
+passed seed=16 parts=1 keys=21856 doubles=12 moves=6457
+starting seed=17
+passed seed=17 parts=64 keys=21856 doubles=384 moves=7634
+starting seed=18
+passed seed=18 parts=1 keys=21856 doubles=12 moves=6142
+starting seed=19
+passed seed=19 parts=64 keys=21856 doubles=384 moves=7862
+starting seed=20
+passed seed=20 parts=1 keys=21856 doubles=12 moves=6325
+starting seed=21
+passed seed=21 parts=64 keys=21856 doubles=384 moves=7678
+starting seed=22
+passed seed=22 parts=1 keys=21856 doubles=12 moves=6716
+starting seed=23
+passed seed=23 parts=64 keys=21856 doubles=384 moves=7708
+starting seed=24
+passed seed=24 parts=1 keys=21856 doubles=12 moves=6430

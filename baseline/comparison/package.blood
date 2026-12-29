@@ -1,0 +1,9 @@
+Package {
+    name: "study"
+    entry: "lab.main"
+    caps: [.Net,.Random,.Scheduler,.Tty,.Clock,.Fs,.Process,.Env,.Stdio]
+    ffi: Ffi {
+        symbols: ["ref_*","getrusage","proc_pid_rusage","getpid"]
+        macos: Link { libs: ["ref","c++"], lib_dirs: ["."] }
+    }
+}

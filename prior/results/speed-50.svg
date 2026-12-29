@@ -1,0 +1,42 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1040' height='830' viewBox='0 0 1040 830' font-family='Helvetica,Arial,sans-serif' fill='#173546' font-size='15'><title>Throughput at 50% initial occupancy</title>
+<rect width='1040' height='830' fill='#f7f8f5'/><text x='32' y='42' font-size='26' font-weight='bold'>Throughput at 50% initial occupancy</text><text x='32' y='71'>Blood 512 ÷ C++   ·   Higher is better   ·   The tick marks parity   ·   Bars stop at 4.25×</text>
+<text x='32' y='106' font-weight='bold'>Workload</text><text x='214' y='106'>Workers</text>
+<text x='320' y='106' font-weight='bold'>Uniform</text>
+<text x='674' y='106' font-weight='bold'>Hot</text>
+<path d='M32 116 H1008' stroke='#d4dfdf'/><text x='32' y='145'>Read</text><text x='236' y='145'>1</text>
+<rect x='320' y='133' width='71' height='14' fill='#08796f'/><path d='M376 127 v26' stroke='#173546' stroke-width='2'/><text x='571' y='145'>1.27×</text>
+<path d='M32 173 H1008' stroke='#d4dfdf'/><text x='32' y='202'>Read</text><text x='236' y='202'>2</text>
+<rect x='320' y='190' width='70' height='14' fill='#08796f'/><path d='M376 184 v26' stroke='#173546' stroke-width='2'/><text x='571' y='202'>1.26×</text>
+<path d='M32 230 H1008' stroke='#d4dfdf'/><text x='32' y='259'>Read</text><text x='236' y='259'>4</text>
+<rect x='320' y='247' width='86' height='14' fill='#08796f'/><path d='M376 241 v26' stroke='#173546' stroke-width='2'/><text x='571' y='259'>1.54×</text>
+<rect x='674' y='133' width='83' height='14' fill='#08796f'/><path d='M730 127 v26' stroke='#173546' stroke-width='2'/><text x='925' y='145'>1.49×</text>
+<rect x='674' y='190' width='207' height='14' fill='#08796f'/><path d='M730 184 v26' stroke='#173546' stroke-width='2'/><text x='925' y='202'>3.70×</text>
+<rect x='674' y='247' width='220' height='14' fill='#08796f'/><path d='M730 241 v26' stroke='#173546' stroke-width='2'/><text x='925' y='259'>3.94×</text>
+<path d='M32 287 H1008' stroke='#d4dfdf'/><text x='32' y='316'>Mixed</text><text x='236' y='316'>1</text>
+<rect x='320' y='304' width='70' height='14' fill='#08796f'/><path d='M376 298 v26' stroke='#173546' stroke-width='2'/><text x='571' y='316'>1.26×</text>
+<path d='M32 344 H1008' stroke='#d4dfdf'/><text x='32' y='373'>Mixed</text><text x='236' y='373'>2</text>
+<rect x='320' y='361' width='68' height='14' fill='#08796f'/><path d='M376 355 v26' stroke='#173546' stroke-width='2'/><text x='571' y='373'>1.22×</text>
+<path d='M32 401 H1008' stroke='#d4dfdf'/><text x='32' y='430'>Mixed</text><text x='236' y='430'>4</text>
+<rect x='320' y='418' width='74' height='14' fill='#08796f'/><path d='M376 412 v26' stroke='#173546' stroke-width='2'/><text x='571' y='430'>1.33×</text>
+<rect x='674' y='304' width='82' height='14' fill='#08796f'/><path d='M730 298 v26' stroke='#173546' stroke-width='2'/><text x='925' y='316'>1.48×</text>
+<rect x='674' y='361' width='114' height='14' fill='#08796f'/><path d='M730 355 v26' stroke='#173546' stroke-width='2'/><text x='925' y='373'>2.05×</text>
+<rect x='674' y='418' width='129' height='14' fill='#08796f'/><path d='M730 412 v26' stroke='#173546' stroke-width='2'/><text x='925' y='430'>2.32×</text>
+<path d='M32 458 H1008' stroke='#d4dfdf'/><text x='32' y='487'>Write</text><text x='236' y='487'>1</text>
+<rect x='320' y='475' width='81' height='14' fill='#08796f'/><path d='M376 469 v26' stroke='#173546' stroke-width='2'/><text x='571' y='487'>1.45×</text>
+<path d='M32 515 H1008' stroke='#d4dfdf'/><text x='32' y='544'>Write</text><text x='236' y='544'>2</text>
+<rect x='320' y='532' width='66' height='14' fill='#08796f'/><path d='M376 526 v26' stroke='#173546' stroke-width='2'/><text x='571' y='544'>1.19×</text>
+<path d='M32 572 H1008' stroke='#d4dfdf'/><text x='32' y='601'>Write</text><text x='236' y='601'>4</text>
+<rect x='320' y='589' width='61' height='14' fill='#08796f'/><path d='M376 583 v26' stroke='#173546' stroke-width='2'/><text x='571' y='601'>1.10×</text>
+<rect x='674' y='475' width='96' height='14' fill='#08796f'/><path d='M730 469 v26' stroke='#173546' stroke-width='2'/><text x='925' y='487'>1.72×</text>
+<rect x='674' y='532' width='88' height='14' fill='#08796f'/><path d='M730 526 v26' stroke='#173546' stroke-width='2'/><text x='925' y='544'>1.57×</text>
+<rect x='674' y='589' width='81' height='14' fill='#08796f'/><path d='M730 583 v26' stroke='#173546' stroke-width='2'/><text x='925' y='601'>1.46×</text>
+<path d='M32 629 H1008' stroke='#d4dfdf'/><text x='32' y='658'>Grow</text><text x='236' y='658'>1</text>
+<rect x='320' y='646' width='79' height='14' fill='#08796f'/><path d='M376 640 v26' stroke='#173546' stroke-width='2'/><text x='571' y='658'>1.42×</text>
+<path d='M32 686 H1008' stroke='#d4dfdf'/><text x='32' y='715'>Grow</text><text x='236' y='715'>2</text>
+<rect x='320' y='703' width='71' height='14' fill='#08796f'/><path d='M376 697 v26' stroke='#173546' stroke-width='2'/><text x='571' y='715'>1.27×</text>
+<path d='M32 743 H1008' stroke='#d4dfdf'/><text x='32' y='772'>Grow</text><text x='236' y='772'>4</text>
+<rect x='320' y='760' width='64' height='14' fill='#08796f'/><path d='M376 754 v26' stroke='#173546' stroke-width='2'/><text x='571' y='772'>1.15×</text>
+<rect x='674' y='646' width='84' height='14' fill='#08796f'/><path d='M730 640 v26' stroke='#173546' stroke-width='2'/><text x='925' y='658'>1.52×</text>
+<rect x='674' y='703' width='79' height='14' fill='#08796f'/><path d='M730 697 v26' stroke='#173546' stroke-width='2'/><text x='925' y='715'>1.42×</text>
+<rect x='674' y='760' width='77' height='14' fill='#08796f'/><path d='M730 754 v26' stroke='#173546' stroke-width='2'/><text x='925' y='772'>1.38×</text>
+</svg>

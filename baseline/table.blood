@@ -1,0 +1,205 @@
+// Apache-2.0. Bucket index functions adapted from efficient/libcuckoo.
+// Independent Blood storage, shard locking, relocation and growth.
+namespace cuckoo
+
+priv struct Shard {
+    words:Vec<u64>
+    count:u64
+    growths:u64
+    moves:u64
+}
+
+pub linear struct Table { priv shards:Vec<Mutex<Shard>> }
+@derive(Copy)
+pub struct Stats { size:u64,capacity:u64,growths:u64,moves:u64 }
+@derive(Copy)
+pub struct Reply { ok:bool,value:u64,grew:bool,full:bool }
+
+// Slots per shard must be a power of two. One shard gives a coarse lock.
+pub fn create(slots:u64,parts:u64) -> Table {
+    assert(parts>0 && parts<=65536 && (parts & (parts-1))==0)
+    assert(slots>=8*parts && (slots & (slots-1))==0 && slots/parts<=(1u64<<32))
+    let v=Vec.new_linear<Mutex<Shard>>()
+    for i in 0..parts {
+        v.push_linear(Mutex.new(Shard {
+            words:Vec.filled(slots/parts/4*9,0u64),count:0,growths:0,moves:0
+        }))
+    }
+    Table { shards:move v }
+}
+
+pub fn destroy(move t:Table) {
+    let Table { shards }=move t
+    shards.drain_with(|move lock:Mutex<Shard>| -> () { let _=Mutex.into_inner(move lock) })
+}
+
+pub fn stats(t:Table) -> Stats {
+    let total=Stats { size:0,capacity:0,growths:0,moves:0 }
+    for i in 0..t.shards.len() {
+        let s=t.shards[i].with { mut x => Stats {
+            size:x.count,capacity:x.words.len()/9*4,growths:x.growths,moves:x.moves
+        } }
+        total.size+=s.size
+        total.capacity+=s.capacity
+        total.growths+=s.growths
+        total.moves+=s.moves
+    }
+    total
+}
+
+// SplitMix64 finalizer. Shard selection uses bits independent of bucket mask.
+pub fn mix(k:u64) -> u64 {
+    let a=(k^(k>>30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    let b=(a^(a>>27)).wrapping_mul(0x94d049bb133111eb)
+    b^(b>>31)
+}
+
+priv fn other(h:u64,b:u64,mask:u64) -> u64 {
+    let x=h^(h>>32)
+    x^=x>>16
+    x^=x>>8
+    (b^((x&255)+1).wrapping_mul(0xc6a4a7935bd1e995))&mask
+}
+
+// Nine words per bucket. Occupancy bits, four keys, four values.
+priv fn put(mut v:[u64],b:u64,j:u64,k:u64,value:u64) {
+    let p=9*b
+    v[p+1+j]=k
+    v[p+5+j]=value
+    v[p]=v[p] | (1u64<<j)
+}
+
+priv fn hole(bits:u64) -> u64 {
+    let j=0u64
+    while j<4 && (bits & (1u64<<j))!=0 { j+=1 }
+    j
+}
+
+// A double only adds a high index bit. Keep the same slot and choice.
+// Even when the old choices coincide, choosing primary remains valid.
+priv fn grow(mut s:Shard) {
+    let n=s.words.len()/9
+    let next=Vec.filled(n*2*9,0u64)
+    for b in 0..n {
+        for j in 0u64..4 {
+            if (s.words[9*b] & (1u64<<j))!=0 {
+                let k=s.words[9*b+1+j]
+                let h=mix(k)
+                let a=h & (2*n-1)
+                let dest=if (a & (n-1))==b { a } else { other(h,a,2*n-1) }
+                put(mut next,dest,j,k,s.words[9*b+5+j])
+            }
+        }
+    }
+    s.words=move next
+    s.growths+=1
+}
+
+// Bounded BFS. Edges record the slot to move in the parent bucket.
+// No mutation until a hole is found. Reverse the path into that hole.
+priv fn relocate(mut s:Shard,a:u64,b:u64,k:u64,value:u64) -> bool {
+    let buckets:[u64;128]=[0;128]
+    let edges:[u64;128]=[0;128]
+    buckets[0]=a
+    buckets[1]=b
+    let head=0u64
+    // Reserve both root indices even if the two choices coincide.
+    let tail=2u64
+    let mask=s.words.len()/9-1
+    while head<tail {
+        let cur=buckets[head]
+        let j=hole(s.words[cur*9])
+        if j<4 {
+            while head>=2 {
+                let edge=edges[head]
+                head=edge/4
+                let src=buckets[head]*9+edge%4
+                let key=s.words[src+1]
+                let val=s.words[src+5]
+                put(mut s.words,cur,j,key,val)
+                cur=buckets[head]
+                j=edge%4
+                s.moves+=1
+            }
+            put(mut s.words,cur,j,k,value)
+            return true
+        }
+        if tail<128 {
+            for i in 0u64..4 {
+                let dest=other(mix(s.words[cur*9+1+i]),cur,mask)
+                let p=0u64
+                while p<tail && buckets[p]!=dest { p+=1 }
+                if p==tail {
+                    buckets[tail]=dest
+                    edges[tail]=head*4+i
+                    tail+=1
+                    if tail==128 { break }
+                }
+            }
+        }
+        head+=1
+    }
+    false
+}
+
+priv fn apply(mut s:Shard,h:u64,op:u64,k:u64,value:u64) -> Reply {
+    let result=Reply { ok:false,value:0,grew:false,full:false }
+    let mask=s.words.len()/9-1
+    let a=h&mask
+    let b=other(h,a,mask)
+    for pass in 0u64..2 {
+        let p=9*(if pass==0 { a } else { b })
+        let bits=s.words[p]
+        for j in 0u64..4 {
+            let flag=1u64<<j
+            if (bits&flag)!=0 && s.words[p+1+j]==k {
+                if op==1 { return result }
+                if op==2 {
+                    s.words[p]=bits^flag
+                    s.count-=1
+                } else if op==3 { s.words[p+5+j]=value }
+                else if op==4 { s.words[p+5+j]=s.words[p+5+j].wrapping_add(value) }
+                result.ok=true
+                result.value=s.words[p+5+j]
+                return result
+            }
+        }
+        if a==b { break }
+    }
+    if op!=1 && op!=4 { return result }
+    while true {
+        let x=hole(s.words[9*a])
+        let y=hole(s.words[9*b])
+        if x<4 { put(mut s.words,a,x,k,value) }
+        else if y<4 { put(mut s.words,b,y,k,value) }
+        else if !relocate(mut s,a,b,k,value) {
+            if mask+1>=(1u64<<30) {
+                result.full=true
+                return result
+            }
+            grow(mut s)
+            result.grew=true
+            mask=mask*2+1
+            a=h&mask
+            b=other(h,a,mask)
+            continue
+        }
+        break
+    }
+    s.count+=1
+    result.ok=true
+    result.value=value
+    result
+}
+
+priv fn run(t:Table,op:u64,k:u64,v:u64) -> Reply {
+    let h=mix(k)
+    let i=(h>>48)&(t.shards.len()-1)
+    t.shards[i].with { mut s => apply(mut s,h,op,k,v) }
+}
+
+pub fn lookup(t:Table,k:u64) -> Reply { run(t,0,k,0) }
+pub fn insert(t:Table,k:u64,v:u64) -> Reply { run(t,1,k,v) }
+pub fn erase(t:Table,k:u64) -> Reply { run(t,2,k,0) }
+pub fn update(t:Table,k:u64,v:u64) -> Reply { run(t,3,k,v) }
+pub fn upsert(t:Table,k:u64,delta:u64) -> Reply { run(t,4,k,delta) }

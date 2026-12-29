@@ -1,0 +1,253 @@
+namespace lab
+
+priv shareable extern service Ref {
+    fn create(n:u64) -> u64 = "ref_new";
+    fn drop(t:u64) = "ref_drop";
+    fn size(t:u64) -> u64 = "ref_size";
+    fn capacity(t:u64) -> u64 = "ref_capacity";
+    fn hash(k:u64) -> u64 = "ref_hash";
+    fn call(t:u64,op:u64,k:u64,v:u64) -> u64 = "ref_call";
+    fn batch(t:u64,@ptr trace:[u64],n:u64,@ptr mut successes:[u64]) -> u64 = "ref_batch";
+    fn pid() -> i32 = "getpid";
+    fn info(pid:i32,flavor:i32,@ptr mut buf:[u64]) -> i32 = "proc_pid_rusage";
+    fn usage(who:i32,@ptr mut buf:[u64]) -> i32 = "getrusage";
+}
+
+priv fn rss() -> u64 needs { Ref } {
+    let buf:[u64;32]=[0;32]
+    assert(Ref.info(Ref.pid(),0,mut buf)==0)
+    buf[8]
+}
+
+priv fn peak() -> u64 needs { Ref } {
+    let buf:[u64;32]=[0;32]
+    assert(Ref.usage(0,mut buf)==0)
+    buf[4]
+}
+
+priv fn call(t:cuckoo.Table,p:u64,op:u64,k:u64,v:u64) -> u64 needs { Ref } {
+    if p!=0 { return Ref.call(p,op,k,v) }
+    if op==0 { return cuckoo.lookup(t,k).value }
+    let r=if op==1 { cuckoo.insert(t,k,v) }
+        else if op==2 { cuckoo.erase(t,k) }
+        else if op==3 { cuckoo.update(t,k,v) }
+        else { cuckoo.upsert(t,k,v) }
+    assert(!r.full)
+    if r.ok { 1 } else { 0 }
+}
+
+priv fn size(t:cuckoo.Table,p:u64) -> u64 needs { Ref } {
+    if p==0 { cuckoo.stats(t).size } else { Ref.size(p) }
+}
+
+priv fn capacity(t:cuckoo.Table,p:u64) -> u64 needs { Ref } {
+    if p==0 { cuckoo.stats(t).capacity } else { Ref.capacity(p) }
+}
+
+priv fn pct(x:[u64],p:u64) -> u64 { if x.len()==0 { 0 } else { x[(x.len()*p+99)/100-1] } }
+
+priv fn code(m:u64,j:u64) -> u64 {
+    let read=[95u64,50,10,20]
+    let add=[1u64,10,20,60]
+    let del=[1u64,10,20,0]
+    let upsert=[1u64,15,25,10]
+    if j<read[m] { 0 } else if j<read[m]+add[m] { 1 }
+    else if j<read[m]+add[m]+del[m] { 2 }
+    else if j<100-upsert[m] { 3 } else { 4 }
+}
+
+// Packed trace, low three bits encode operation. Each 100-call block
+// uses a seeded permutation. Resize inserts are globally unique.
+priv fn trace(m:u64,hot:u64,fill:u64,n:u64,seed:u64) -> Vec<u64> {
+    let out=Vec.filled(n,0u64)
+    for b in 0..n/100 {
+        let r=cuckoo.mix(b+seed*100000)
+        for j in 0u64..100 {
+            let i=b*100+j
+            let op=code(m,(j*37+r%100)%100)
+            let x=cuckoo.mix(i+seed*1000000)
+            let key=if m==3 && op==1 { fill+i }
+                else if hot==1 && (x>>32)%10<8 { x%16 } else { x%fill }
+            out[i]=key*8+op
+        }
+    }
+    out
+}
+
+priv fn validate() needs { Ref,std.sys.Stdio } {
+    for m in 0u64..4 {
+        for hot in 0u64..2 {
+            let t=cuckoo.reserve(8192)
+            let p=Ref.create(8192)
+            for i in 0u64..6144 {
+                assert(Ref.hash(i)==cuckoo.mix(i))
+                assert(call(t,0,1,i,1)==1 && call(t,p,1,i,1)==1)
+            }
+            let x=trace(m,hot,6144,40000,77)
+            let native=Ref.create(8192)
+            for i in 0u64..6144 { assert(Ref.call(native,1,i,1)==1) }
+            let ok=0u64
+            let sum=0u64
+            for i in 0..x.len() {
+                let op=x[i]%8
+                let k=x[i]/8
+                let v=call(t,0,op,k,2)
+                assert(v==call(t,p,op,k,2))
+                sum+=v
+                if v!=0 { ok+=1 }
+            }
+            let counts:[u64;1]=[0]
+            assert(Ref.batch(native,x,x.len(),mut counts)==sum && counts[0]==ok)
+            assert(size(t,native)==size(t,0))
+            assert(size(t,p)==size(t,0))
+            for k in 0u64..46144 {
+                let v=call(t,0,0,k,0)
+                assert(call(t,p,0,k,0)==v && call(t,native,0,k,0)==v)
+            }
+            Ref.drop(native)
+            Ref.drop(p)
+            cuckoo.destroy(move t)
+            std.sys.Stdio.eprintln("adapter verified mode=$m hot=$hot")
+        }
+    }
+}
+
+priv struct Row { start:u64,end:u64,ok:u64,sum:u64,lat:Vec<u64> }
+
+priv fn trial(kind:u64,m:u64,hot:u64,workers:u64,load:u64,round:u64)
+    needs { Ref,std.sys.Host,std.tasks.Tasks } fails { std.sys.IoError } {
+    let n=800000u64
+    let cap=262144u64
+    let fill=cap*load/100
+    assert(workers>0 && workers<=std.tasks.Tasks.width() && n%(workers*100)==0)
+    let per=n/workers
+    // 0 reserve, 1 C++, 2 explicit 64 shards. 3/4 compare native
+    // throughput. 5/6 repeat it after automatic growth during prefill.
+    let control=kind>=3
+    let cpp=kind==1 || kind==4 || kind==6
+    let initial=if kind>=5 { cap/4 } else { cap }
+    let x=trace(m,hot,fill,n,round+(if control { 901u64 } else { 101u64 }))
+    let fingerprint=0u64
+    for i in 0..x.len() { fingerprint=(fingerprint^x[i]).wrapping_mul(1099511628211) }
+    let t=if cpp { cuckoo.create(8,1) } else if kind==2 { cuckoo.create(initial,64) }
+        else if kind==5 { cuckoo.create(initial,512) } else { cuckoo.reserve(initial) }
+    let p=if cpp { Ref.create(initial) } else { 0u64 }
+    for i in 0..fill { assert(call(t,p,1,i,1)==1) }
+    assert(size(t,p)==fill && capacity(t,p)==cap)
+    let gate=std.sync.Barrier.new(workers)
+    let rows:Vec<Row>=[]
+    for i in 0..workers {
+        rows.push(Row { start:0,end:0,ok:0,sum:0,lat:Vec.filled(per/32,0u64) })
+    }
+    std.tasks.par_for_chunks_mut(mut rows,1,|id:u64,mut dst:[Row]| -> () {
+        let sum=0u64
+        let successes=0u64
+        let off=id*per
+        // Untimed read warm-up on the prefilled table.
+        for j in 0u64..2048 { assert(call(t,p,0,x[off+j]/8%fill,0)==1) }
+        let _=gate.wait()
+        let start=std.sys.Clock.now()
+        if control && cpp {
+            let counts:[u64;1]=[0]
+            sum=Ref.batch(p,x[off..off+per],per,mut counts)
+            successes=counts[0]
+        } else if control {
+            for i in 0..per {
+                let item=x[off+i]
+                let v=call(t,0,item%8,item/8,2)
+                if v!=0 { successes+=1 }
+                sum+=v
+            }
+        } else {
+            for i in 0..per {
+                let item=x[off+i]
+                let op=item%8
+                let k=item/8
+                let sample=i%32==(round+id)%32
+                let before=if sample { std.sys.Clock.now() } else { 0u64 }
+                let v=call(t,p,op,k,2)
+                if sample { dst[0].lat[i/32]=std.sys.Clock.now()-before }
+                if v!=0 { successes+=1 }
+                sum+=v
+            }
+        }
+        dst[0].end=std.sys.Clock.now()
+        dst[0].start=start
+        dst[0].ok=successes
+        dst[0].sum=sum
+    })
+    let start=rows[0].start
+    let end=rows[0].end
+    let sum=0u64
+    let ok=0u64
+    let final=size(t,p)
+    let slots=capacity(t,p)
+    let steady=rss()
+    let high=peak()
+    let lat:Vec<u64>=[]
+    for i in 0..workers {
+        if rows[i].start<start { start=rows[i].start }
+        if rows[i].end>end { end=rows[i].end }
+        sum+=rows[i].sum
+        ok+=rows[i].ok
+        if !control {
+            for j in 0..rows[i].lat.len() { lat.push(rows[i].lat[j]) }
+        }
+    }
+    if m==3 { assert(final==fill+480000 && slots>cap && ok==n) }
+    if p!=0 { Ref.drop(p) }
+    cuckoo.destroy(move t)
+    lat.sort_unstable()
+    let ns=end-start
+    std.sys.Stdio.write_out("$round,$kind,$m,$hot,$workers,$load,$n,$ok,$ns,${lat.len()},${pct(lat,50)},${pct(lat,95)},${pct(lat,99)},${pct(lat,100)},$final,$slots,$steady,$high,$sum,$fingerprint\n")?
+}
+
+// Separate no-trace process. Record full insert latency on every growth.
+priv fn memory(kind:u64,round:u64) needs { Ref,std.sys.Host } fails { std.sys.IoError } {
+    let cap=524288u64
+    let n=1572864u64
+    let pauses=Vec.with_capacity<u64>(256)
+    let base=rss()
+    let t=if kind==1 { cuckoo.create(8,1) } else if kind==2 { cuckoo.create(cap,64) }
+        else { cuckoo.reserve(cap) }
+    let p=if kind==1 { Ref.create(cap) } else { 0u64 }
+    let prev=cap
+    for i in 0..n {
+        let key=i+round*2000000
+        let start=std.sys.Clock.now()
+        let grew=false
+        if p==0 {
+            let r=cuckoo.insert(t,key,1)
+            assert(r.ok)
+            grew=r.grew
+        } else {
+            assert(Ref.call(p,1,key,1)==1)
+        }
+        let elapsed=std.sys.Clock.now()-start
+        if p!=0 {
+            let cur=Ref.capacity(p)
+            grew=cur!=prev
+            prev=cur
+        }
+        if grew { pauses.push(elapsed) }
+    }
+    let slots=capacity(t,p)
+    assert(size(t,p)==n && pauses.len()>0)
+    let steady=rss()
+    let high=peak()
+    if p!=0 { Ref.drop(p) }
+    cuckoo.destroy(move t)
+    pauses.sort_unstable()
+    std.sys.Stdio.write_out("$round,$kind,$n,$slots,$base,$steady,$high,${pauses.len()},${pct(pauses,50)},${pct(pauses,95)},${pct(pauses,99)},${pct(pauses,100)}\n")?
+}
+
+priv fn arg(i:u64) -> u64 needs { std.sys.Env } { std.num.parse_u64(std.sys.Env.arg(i) ?? "") ?? 999u64 }
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    provide { Ref,std.tasks.PoolTasks } {
+        let kind=arg(0)
+        if kind==9 { validate() }
+        else if arg(1)==8 { memory(kind,arg(2))? }
+        else { trial(kind,arg(1),arg(2),arg(3),arg(4),arg(5))? }
+    }
+}

@@ -1,0 +1,8 @@
+29cc4b952c1abf770f110414c7acf3fe33219686  build/lab
+6df5bf7aa230d65d5fe29cf896c16dcdc3558434  table.blood
+11b8fa5cf7c329f8b8083140e77f33a6fc5a595e  comparison/lab.blood
+08b9d1e7d39c208e36d66fe8eaa488cf53bd8fba  comparison/adapter.cpp
+bfb69f91f5a8f76f9198577f35afed4a42771e61  comparison/sweep.sh
+5f769966335404268e3a614cbf35e9e9aa361348  comparison/diagnose.sh
+4096f607e688c62e512447e8bb3a503acd4ab3ae  comparison/repack.sh
+e5610aaba7068d3d10792ff06eb5c99aea44a351  check.blood

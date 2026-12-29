@@ -1,0 +1,221 @@
+namespace report
+
+priv fn num(s:str) -> u64 { std.num.parse_u64(s) ?? 0xffffffffffffffffu64 }
+
+priv fn fmt(x:f64) -> str {
+    let sign=if x<0.0 { "-" } else { "" }
+    let mag=if x<0.0 { 0.0-x } else { x }
+    let n=(mag*100.0+0.5).to_u64()
+    "$sign${n/100}.${n/10%10}${n%10}"
+}
+
+priv fn change(x:f64,base:f64) -> str { "${fmt((x/base-1.0)*100.0)}%" }
+
+priv fn mid(mut a:Vec<f64>) -> f64 {
+    assert(a.len()==6)
+    a.sort_unstable()
+    (a[2]+a[3])/2.0
+}
+
+priv fn name(k:u64) -> str {
+    if k==0 { "Blood 64" } else if k==1 { "C++" } else { "Blood 1" }
+}
+
+priv fn mode(m:u64) -> str {
+    if m==0 { "Read" } else if m==1 { "Mixed" } else if m==2 { "Write" } else { "Grow" }
+}
+
+priv fn pattern(h:u64) -> str { if h==0 { "Uniform" } else { "Hot" } }
+
+priv struct Record { v:Vec<u64> }
+
+priv fn read(path:str,n:u64,cols:u64) -> Vec<Record> needs { std.sys.Fs } {
+    let lines=std.text.split(std.sys.Fs.read_text(path) ?? "","\n")
+    assert(lines.len()==n+2)
+    let rows:Vec<Record>=[]
+    for i in 1u64..n+1 {
+        let fields=std.text.split(lines[i],",")
+        assert(fields.len()==cols)
+        let values:Vec<u64>=[]
+        for j in 0..fields.len() {
+            let x=num(fields[j])
+            assert(x!=0xffffffffffffffffu64)
+            values.push(x)
+        }
+        rows.push(Record { v:move values })
+    }
+    rows
+}
+
+@derive(Copy)
+priv struct Summary {
+    rate:f64,low:f64,high:f64,cv:f64,ok:f64,p50:f64,p95:f64,p99:f64,keys:f64,rss:f64,peak:f64
+}
+
+priv fn group(rows:[Record],base:u64,k:u64) -> Summary {
+    let rates:Vec<f64>=[]
+    let ok:Vec<f64>=[]
+    let a:Vec<f64>=[]
+    let b:Vec<f64>=[]
+    let c:Vec<f64>=[]
+    let keys:Vec<f64>=[]
+    let rss:Vec<f64>=[]
+    let peak:Vec<f64>=[]
+    let seen=Vec.filled(7,0u64)
+    let mean=0.0
+    for i in base..base+21 {
+        let x=rows[i].v[0]
+        if rows[i].v[1]!=k { continue }
+        seen[x]+=1
+        if x==0 { continue }
+        let rate=800000000.0/rows[i].v[8].to_f64()
+        rates.push(rate)
+        mean+=rate/6.0
+        ok.push(rows[i].v[7].to_f64())
+        a.push(rows[i].v[10].to_f64())
+        b.push(rows[i].v[11].to_f64())
+        c.push(rows[i].v[12].to_f64())
+        keys.push(rows[i].v[14].to_f64())
+        rss.push(rows[i].v[16].to_f64()/1048576.0)
+        peak.push(rows[i].v[17].to_f64()/1048576.0)
+    }
+    for i in 0u64..7 { assert(seen[i]==1) }
+    let variance=0.0
+    for i in 0u64..6 { variance+=(rates[i]-mean)*(rates[i]-mean)/5.0 }
+    let rate=mid(mut rates)
+    Summary { rate,low:rates[0],high:rates[5],cv:variance.sqrt()*100.0/mean,
+        ok:mid(mut ok),p50:mid(mut a),p95:mid(mut b),p99:mid(mut c),
+        keys:mid(mut keys),rss:mid(mut rss),peak:mid(mut peak) }
+}
+
+priv fn chart(title:str,subtitle:str) -> std.text.Builder {
+    let b=std.text.Builder.new()
+    b.push_line("<svg xmlns='http://www.w3.org/2000/svg' width='1040' height='830' viewBox='0 0 1040 830' font-family='Helvetica,Arial,sans-serif' fill='#173546' font-size='15'><title>$title</title>")
+    b.push_line("<rect width='1040' height='830' fill='#f7f8f5'/><text x='32' y='42' font-size='26' font-weight='bold'>$title</text><text x='32' y='71'>$subtitle</text>")
+    b.push_line("<text x='32' y='106' font-weight='bold'>Workload</text><text x='214' y='106'>Workers</text>")
+    for h in 0u64..2 {
+        b.push_line("<text x='${320+h*354}' y='106' font-weight='bold'>${pattern(h)}</text>")
+    }
+    b
+}
+
+priv fn bar(mut b:std.text.Builder,index:u64,h:u64,label:str,w:u64,value:f64) {
+    let x=320+h*354
+    let y=133+index*57
+    if h==0 {
+        b.push_line("<path d='M32 ${y-17} H1008' stroke='#d4dfdf'/><text x='32' y='${y+12}'>$label</text><text x='236' y='${y+12}'>$w</text>")
+    }
+    let color=if value>=1.0 { "#08796f" } else { "#ad472e" }
+    let width=(value*112.0).to_u64()
+    let pixels=if width>238 { 238u64 } else { width }
+    b.push_line("<rect x='$x' y='$y' width='$pixels' height='14' fill='$color'/><path d='M${x+112} ${y-6} v26' stroke='#173546' stroke-width='2'/><text x='${x+251}' y='${y+12}'>${fmt(value)}×</text>")
+}
+
+priv fn matched() needs { std.sys.Host } fails { std.sys.IoError } {
+    let rows=read("results/raw.csv",1008,20)
+    let md=std.text.Builder.new()
+    let csv=std.text.Builder.new()
+    csv.push_line("load,mode,hot,workers,kind,Mops_s,min,max,cv_pct,ok,p50_ns,p95_ns,p99_ns,keys,rss_MiB,peak_MiB,rate_ratio,p99_ratio")
+    md.push_line("# Matched trials\n\nEach row summarizes six runs of 800,000 attempts. CV uses sample standard deviation. Latencies are median per-run percentiles in ns. RSS and peak include trace and runtime in MiB. Changes compare each median with C++ in the same cell.\n")
+    let cursor=0u64
+    for load in [75u64,50u64] {
+        let speed=chart("Throughput at $load% initial occupancy","Blood 64 ÷ C++   ·   Higher is better   ·   The tick marks parity   ·   Bars stop at 2.13×")
+        let tail=chart("Tail latency at $load% initial occupancy","C++ p99 ÷ Blood 64 p99   ·   Higher favors Blood   ·   The tick marks parity   ·   Bars stop at 2.13×")
+        for m in 0u64..4 {
+            md.push_line("## ${mode(m)} at $load%\n")
+            md.push_line("|Keys|Workers|Engine|Successes|Mops/s|Range|CV %|Rate Δ|p50|p95|p99|p99 Δ|Final keys|RSS|Peak|")
+            md.push_line("|---|---:|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+            for h in 0u64..2 {
+                let pos=0u64
+                for w in [1u64,2u64,4u64] {
+                    for i in cursor..cursor+21 {
+                        let round=(i-cursor)/3
+                        let first=cursor+3*round
+                        assert(rows[i].v[0]==round && rows[i].v[2]==m && rows[i].v[3]==h && rows[i].v[4]==w && rows[i].v[5]==load)
+                        assert(rows[i].v[6]==800000 && rows[i].v[7]<=800000 && rows[i].v[8]>0 && rows[i].v[9]==25000)
+                        assert(rows[i].v[10]<=rows[i].v[11] && rows[i].v[11]<=rows[i].v[12] && rows[i].v[12]<=rows[i].v[13])
+                        assert(rows[i].v[18]>0 && rows[i].v[19]==rows[first].v[19])
+                        if w==1 {
+                            for j in [7u64,14u64,18u64] { assert(rows[i].v[j]==rows[first].v[j]) }
+                        }
+                    }
+                    let ref=group(rows,cursor,1)
+                    for k in [1u64,0u64,2u64] {
+                        let x=group(rows,cursor,k)
+                        csv.push_line("$load,$m,$h,$w,$k,${fmt(x.rate)},${fmt(x.low)},${fmt(x.high)},${fmt(x.cv)},${x.ok},${x.p50},${x.p95},${x.p99},${x.keys},${fmt(x.rss)},${fmt(x.peak)},${fmt(x.rate/ref.rate)},${fmt(x.p99/ref.p99)}")
+                        md.push_line("|${pattern(h)}|$w|${name(k)}|${x.ok}|${fmt(x.rate)}|${fmt(x.low)}–${fmt(x.high)}|${fmt(x.cv)}|${change(x.rate,ref.rate)}|${x.p50}|${x.p95}|${x.p99}|${change(x.p99,ref.p99)}|${x.keys}|${fmt(x.rss)}|${fmt(x.peak)}|")
+                        if k==0 {
+                            bar(mut speed,m*3+pos,h,mode(m),w,x.rate/ref.rate)
+                            bar(mut tail,m*3+pos,h,mode(m),w,ref.p99/x.p99)
+                        }
+                    }
+                    cursor+=21
+                    pos+=1
+                }
+            }
+            md.push_line("")
+        }
+        speed.push_line("</svg>")
+        tail.push_line("</svg>")
+        std.sys.Fs.write_atomic("results/speed-$load.svg",speed.view_of())?
+        std.sys.Fs.write_atomic("results/tail-$load.svg",tail.view_of())?
+    }
+    std.sys.Fs.write_atomic("results/matched.md",md.view_of())?
+    std.sys.Fs.write_atomic("results/summary.csv",csv.view_of())?
+}
+
+priv fn stock(mut md:std.text.Builder) needs { std.sys.Fs } {
+    md.push_line("# Original universal benchmark\n\n393,216 attempts per run, 75% prefill. One warm-up and three measured runs per row. Rates in million attempts/s.\n")
+    md.push_line("|Mix|Workers|Median|Min|Max|")
+    md.push_line("|---|---:|---:|---:|---:|")
+    for m in 0u64..4 {
+        for w in [1u64,2u64,4u64] {
+            let rates:Vec<f64>=[]
+            for r in 0u64..4 {
+                let data=std.sys.Fs.read_text("results/stock/$m-$w-$r.json") ?? ""
+                let fields=std.text.split(data,"\"value\": ")
+                assert(fields.len()==6 && num(std.text.trim(std.text.split(fields[2],"\n")[0]))==393216)
+                let rate=std.num.parse_f64(std.text.trim(std.text.split(fields[4],"\n")[0])) ?? 0.0
+                assert(rate>0.0)
+                if r>0 { rates.push(rate/1000000.0) }
+            }
+            rates.sort_unstable()
+            md.push_line("|${mode(m)}|$w|${fmt(rates[1])}|${fmt(rates[0])}|${fmt(rates[2])}|")
+        }
+    }
+}
+
+priv fn memory(mut md:std.text.Builder) needs { std.sys.Fs } {
+    let rows=read("results/memory.csv",21,12)
+    md.push_line("\n# Isolated growth and resident memory\n\n1,572,864 inserted keys. Medians of six fresh processes. RSS and high water in MiB. Incremental bytes per key subtract starting RSS. Growth call latency in µs.\n")
+    md.push_line("|Engine|Slots|RSS|RSS Δ|Peak|Peak Δ|B/key|B/key Δ|Events|p50|p95|p99|Max|Max Δ|")
+    md.push_line("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    let ref:Vec<f64>=Vec.filled(13,0.0)
+    for k in [1u64,0u64,2u64] {
+        let v:Vec<f64>=Vec.filled(13,0.0)
+        for col in 2u64..13 {
+            let vals:Vec<f64>=[]
+            for i in 0u64..21 {
+                assert(rows[i].v[0]==i/3 && rows[i].v[2]==1572864 && rows[i].v[5]>rows[i].v[4])
+                if rows[i].v[1]==k && i>=3 {
+                    let val=if col==12 { (rows[i].v[5]-rows[i].v[4]).to_f64()/1572864.0 }
+                        else if col>=8 { rows[i].v[col].to_f64()/1000.0 }
+                        else if col>=4 && col<=6 { rows[i].v[col].to_f64()/1048576.0 }
+                        else { rows[i].v[col].to_f64() }
+                    vals.push(val)
+                }
+            }
+            v[col]=mid(mut vals)
+            if k==1 { ref[col]=v[col] }
+        }
+        md.push_line("|${name(k)}|${v[3]}|${fmt(v[5])}|${change(v[5],ref[5])}|${fmt(v[6])}|${change(v[6],ref[6])}|${fmt(v[12])}|${change(v[12],ref[12])}|${v[7]}|${fmt(v[8])}|${fmt(v[9])}|${fmt(v[10])}|${fmt(v[11])}|${change(v[11],ref[11])}|")
+    }
+}
+
+pub fn main() needs { std.sys.Host } fails { std.sys.IoError } {
+    let md=std.text.Builder.new()
+    stock(mut md)
+    memory(mut md)
+    std.sys.Fs.write_atomic("results/baselines.md",md.view_of())?
+    matched()?
+}

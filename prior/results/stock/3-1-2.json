@@ -1,0 +1,30 @@
+{
+    "args": "--reads 20 --inserts 60 --erases 0 --updates 10 --upserts 10 --initial-capacity 18 --prefill 75 --total-ops 150 --num-threads 1 --seed 103",
+    "key": "uint64_t",
+    "key_size": "8",
+    "value": "uint64_t",
+    "value_size": "8",
+    "table": "LIBCUCKOO",
+    "output": {
+        "total_ops": {
+            "name": "Total Operations",
+            "units": "count",
+            "value": 393216
+        },
+        "time_elapsed": {
+            "name": "Time Elapsed",
+            "units": "seconds",
+            "value": 0.0320
+        },
+        "throughput": {
+            "name": "Throughput",
+            "units": "count/seconds",
+            "value": 12294547.6150
+        },
+        "memory_samples": {
+            "name": "Memory Samples",
+            "units": "[bytes]",
+            "value": []
+        }
+    }
+}

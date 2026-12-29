@@ -1,0 +1,88 @@
+# Concurrent cuckoo table in Blood
+
+[table.blood](table.blood) stores unsigned 64-bit keys and values. It supports concurrent lookups, insertions, deletion, replacement and atomic counter updates. Both candidate buckets belong to one shard. Each shard grows independently. Size the initial table for the expected working set. Shards that grow use an exclusive mutex for subsequent calls.
+
+[Benchmark report](BENCHMARK.md) · [Raw trials](results/raw.csv) · [Design and exceptions](DECISIONS.md) · [Notices](../notices/README.md) · [State](STATE.md)
+
+## Run locally
+
+Run from this directory. The tested system used macOS on Apple Silicon and Blood 0.0.25, store e480e909. Make uses eight Blood pool workers. Set BLOOD to the compiler path if needed.
+
+```sh
+export BLOOD="$(command -v blood)"
+make
+./build/demo
+make test
+make tsan
+make asan
+```
+
+The [demo](demo.blood) prints `Counter 42 = 17` to stderr and verifies duplicate rejection and deletion. The compiler needs its standard store. The product requires no external package or upstream checkout. Make uses the system timeout command for tests. To embed the library, copy table.blood into a Blood package and call the cuckoo namespace.
+
+```blood
+let t=cuckoo.reserve(262144)
+assert(cuckoo.insert(t,7,10).ok)
+let answer=cuckoo.upsert(t,7,5)
+assert(answer.ok && answer.value==15)
+cuckoo.destroy(move t)
+```
+
+## Contract
+
+Use `reserve(slots)` to **construct** a table with a power-of-two capacity. This picks one shard for small tables, then roughly 512 slots per shard up to 512 shards. The minimum is eight slots. To keep most shards on the versioned path, allow space for load imbalance. The benchmark starts at 50% and 75% occupancy.
+
+Use `create(slots,parts)` to select the exact number of shards. Both arguments must be powers of two. The initial capacity is slots across all parts. Use 1–65,536 parts and 8 through 2^32 slots per part. Invalid sizes assert. One part serializes writes across the table. All key and value bit patterns are valid. Check `ok` before reading `value`.
+
+| Call | Success | Failure |
+|---|---|---|
+| lookup(t,k) | Current value | Absent |
+| insert(t,k,v) | Stored v | Duplicate, unchanged, or full |
+| erase(t,k) | Removed value | Absent |
+| update(t,k,v) | Replaced value with v and returned v | Absent |
+| upsert(t,k,delta) | Stored delta if absent, otherwise added delta modulo 2^64. Returns the new value | Full |
+
+Each call returns a copied Reply. The `grew` flag marks an insertion that doubled its shard at least once. `full` means the bounded path search failed at the 2^32-slot shard limit. A failed insertion leaves existing entries intact. Allocation failure follows Blood runtime behavior and can terminate the program before this limit. The fixed hash is unsuitable for hostile keys. Many colliding keys can force expensive growth even at low occupancy.
+
+The [implementation](table.blood) uses nine atomic 64-bit words per four-slot bucket. One word marks occupied slots. The other eight store keys and values. The primary index uses low hash bits. The alternate XORs a folded hash offset into that index. When both choices are full, a breadth-first search examines at most 128 queue entries. A path ends at a free slot. Copy entries backwards into the free slot, then fill the root. A failed search changes no entries. At or above 29/32 shard occupancy, a blocked insertion skips the search and grows directly unless the shard has reached its capacity limit.
+
+Doubling adds one high bucket bit. A resident in old bucket b moves to b or b plus the old bucket count. Preserve its choice of primary or alternate and its slot. When the old choices coincide, use primary. Different old buckets cannot produce the same new bucket. Retry insertion inside the critical section before publication. Shards never shrink.
+
+## Synchronization and lifetime
+
+- Each initial shard has a version word. Even versions are stable. An odd version indicates a writer, except the reserved redirect marker. Readers probe a fixed slice of atomic words and accept a lookup or rejection only if the same even version still holds. Overlapping modifications force a retry.
+- A modifying call probes first. It can change slots only after a compare-and-exchange changes that same even version to odd. Its release store publishes a new even version. No second writer can change the shard while the version is odd. See the [memory ordering argument](DECISIONS.md).
+- The first growth holds the writer claim, then the same shard's extension mutex. It copies the data, retries insertion, releases the mutex and publishes a permanent redirect. Later accesses to that shard use only its mutex. No operation acquires two shards. Near version exhaustion a same-size copy avoids counter wrap.
+- The linear Table retains the original atomic array until destruction. This lets an old reader safely finish a rejected probe. The extension owns the live replacement after growth. Subsequent growth frees the previous extension vector under its mutex. No bucket reference escapes. Join all users before `destroy(move t)`.
+- A writer can stall other callers on its shard. Readers may retry indefinitely. There is no fairness, lock-free or wait-free guarantee. `stats(t)` validates or locks one shard at a time. Its aggregate is exact while writers are quiescent. Reported capacity counts live slots only.
+- Upstream supports templated types, user callbacks, configurable hashers, reserve, iterators and locked-table operations. This port exposes the five operations above, stats and exclusive repacking. It uses eager shard-local growth. API and ABI compatibility with C++ are outside this scope.
+
+## After automatic growth
+
+A shard switches to mutex-protected storage when it first grows. With a predictable load, call `reserve` before starting workers. When another phase follows a large import, join the workers, then call `cuckoo.repack(mut t,slots)` with a power-of-two target for the entire table. This exclusive operation allocates a new base and restores the versioned path wherever the live shard fits.
+
+The target must be at least the previous base capacity. Shard count is unchanged. The operation preserves entries and never shrinks any live shard. An extension larger than the new per-shard budget stays under its mutex. Total live capacity can therefore exceed the target. Each repack resets move and growth counters. Expect a pause proportional to the storage processed and enough temporary memory for a new base alongside the old one. Neither ordinary writes nor concurrent reads initiate a repack.
+
+
+## Verification
+
+
+[check.blood](check.blood) runs a deterministic 90% fill, a forced two-bucket collision, value wrap, reference traces, real-time histories and contention tests. To repeat release seed 1, use `BLOOD_THREADS=8 timeout 30 build/check 1 1`. Arguments are first seed and count. The test prints the active seed before work. Scheduling can vary. Failed history checks print tickets and responses. Timeout exits with status 124.
+
+- Each seed uses 40,000 operations against an independent Blood B-tree map. It checks replies and all 4,096 possible final keys. The trace reserves zero for absence. Separate boundary checks exercise zero and maximum values.
+- Each of 32 histories per seed has three workers and three calls each. Sequentially consistent tickets bound each call. Backtracking tries eligible calls whose real-time predecessors have already completed in the candidate order. It verifies all responses and both final values. A deliberately impossible history must fail. This is bounded evidence.
+- A separate six-worker test keeps one shard at approximately 75% occupancy without growth. It checks 16,384 shared increments per seed, racing erases and inserts, rejected modifications, monotonic reads and live size snapshots.
+- Four writers race to insert a shared key with two readers. Exactly one of the six calls must win. Writers insert, replace and selectively erase disjoint keys while adding exactly 32,768 increments to one counter. Readers check monotonicity, permanent keys and transient values. The test checks every final entry. Odd and even seeds exercise sharded and single-shard operation.
+
+## Reproduce comparisons
+
+```sh
+make fetch
+make validate
+make stock
+make bench
+make diagnose
+make repack
+make report
+```
+
+The checkout is present locally. A new checkout needs Git and network access. Make verifies the commit and tracked diff. Use Apple Clang and ar for the optional targets. Run these commands serially. `make diagnose` checks individual changes and exercises version retirement in a test build. `make bench` includes test, validate and stock runs. The separate stock command is optional. It writes stock JSON again. The sweep checks local CPU load with ps, then waits if another compute job is active. Run it where ps can list processes. Re-running overwrites result files. `make report` reads saved raw files and regenerates Markdown, CSV and SVG without C++. The narrative in BENCHMARK.md describes the recorded run. See the [archived baseline](../baseline/BENCHMARK.md).

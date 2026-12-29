@@ -1,0 +1,9 @@
+occupied=3686/4096 moved=380
+starting seed=1
+passed seed=1 parts=64 keys=21856 doubles=384 moves=3859
+starting seed=2
+passed seed=2 parts=1 keys=21856 doubles=12 moves=4101
+starting seed=3
+passed seed=3 parts=64 keys=21856 doubles=384 moves=3871
+starting seed=4
+passed seed=4 parts=1 keys=21856 doubles=12 moves=3999

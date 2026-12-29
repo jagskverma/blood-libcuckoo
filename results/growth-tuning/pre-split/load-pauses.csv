@@ -1,0 +1,3 @@
+phase,mode,hot,threads,prefill,percent_cpu,other_busy
+pauses,8,0,1,0,86.2,1
+pauses,8,0,1,0,84.1,0

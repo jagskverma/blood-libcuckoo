@@ -1,0 +1,14 @@
+namespace demo
+
+pub fn main() needs { std.sys.Host } {
+    let t=cuckoo.create(128,8)
+    assert(cuckoo.insert(t,42,5).ok)
+    assert(!cuckoo.insert(t,42,0).ok)
+    assert(cuckoo.update(t,42,10).ok)
+    let v=cuckoo.upsert(t,42,7).value
+    std.sys.Stdio.eprintln("Counter 42 = $v")
+    assert(cuckoo.lookup(t,42).value==17)
+    assert(cuckoo.erase(t,42).ok)
+    assert(!cuckoo.lookup(t,42).ok)
+    cuckoo.destroy(move t)
+}

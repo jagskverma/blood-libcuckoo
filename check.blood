@@ -1,0 +1,302 @@
+namespace check
+
+priv fn call(t:cuckoo.Table,op:u64,k:u64,v:u64) -> cuckoo.Reply {
+    if op==0 { cuckoo.lookup(t,k) }
+    else if op==1 { cuckoo.insert(t,k,v) }
+    else if op==2 { cuckoo.erase(t,k) }
+    else if op==3 { cuckoo.update(t,k,v) }
+    else { cuckoo.upsert(t,k,v) }
+}
+
+// Independent ordered map. Trace values stay positive, so zero encodes absence.
+priv fn replay(seed:u64,parts:u64) needs { std.sys.Stdio } {
+    let t=cuckoo.create(parts*8,parts)
+    let m=std.BTreeMap.new<u64,u64>()
+    for i in 0u64..40000 {
+        let r=cuckoo.mix(seed*40000+i)
+        let k=if i%3==0 { r%8 } else { r%4096 }
+        let v=(r>>32)%101+1
+        let op=(r>>16)%5
+        let old=m.get_cloned(k) ?? 0u64
+        let ans=call(t,op,k,v)
+        let expected=old
+        if op==1 {
+            expected=if old==0 { v } else { 0u64 }
+            if old==0 { m.insert(k,v) }
+        } else if op==2 { let _=m.remove(k) }
+        else if op==3 && old!=0 {
+            expected=v
+            m.insert(k,v)
+        } else if op==4 {
+            expected=old+v
+            m.insert(k,expected)
+        }
+        if ans.value!=expected || ans.ok!=(expected!=0) || ans.full {
+            std.sys.Stdio.eprintln("seed=$seed parts=$parts i=$i op=$op key=$k expected=$expected got=${ans.value}")
+            assert(false)
+        }
+    }
+    for i in 0u64..4096 { assert(cuckoo.lookup(t,i).value==(m.get_cloned(i) ?? 0u64)) }
+    assert(cuckoo.stats(t).size==m.len())
+    cuckoo.destroy(move t)
+}
+
+priv fn boundaries() needs { std.sys.Stdio } {
+    let t=cuckoo.create(4096,1)
+    let top=0xffffffffffffffffu64
+    assert(cuckoo.insert(t,top,top).ok)
+    assert(cuckoo.upsert(t,top,1).value==0)
+    assert(cuckoo.lookup(t,top).ok)
+    assert(cuckoo.erase(t,top).ok)
+    assert(!cuckoo.erase(t,top).ok)
+    for k in 0u64..3686 { assert(cuckoo.insert(t,k,k).ok) }
+    let s=cuckoo.stats(t)
+    std.sys.Stdio.eprintln("occupied=${s.size}/${s.capacity} moved=${s.moves}")
+    assert(s.growths==0 && s.moves>0 && s.size==3686)
+    for k in 0u64..3686 {
+        assert(!cuckoo.insert(t,k,999).ok)
+        assert(cuckoo.lookup(t,k).value==k)
+    }
+    cuckoo.destroy(move t)
+    // Seed 1 regression. Fill bucket zero with movable keys, then force
+    // a search whose two roots coincide. The first child must move a key.
+    let small=cuckoo.create(8,1)
+    let victims:Vec<u64>=[]
+    let candidate=0u64
+    while victims.len()<5 {
+        let hash=cuckoo.mix(candidate)
+        let tag=hash^(hash>>32)
+        tag^=tag>>16
+        tag^=tag>>8
+        let same=(tag&1)==1
+        if (hash&1)==0 && same==(victims.len()==4) {
+            assert(cuckoo.insert(small,candidate,candidate+1).ok)
+            victims.push(candidate)
+        }
+        candidate+=1
+    }
+    assert(cuckoo.stats(small).moves==1 && cuckoo.stats(small).growths==0)
+    for i in 0u64..5 { assert(cuckoo.lookup(small,victims[i]).value==victims[i]+1) }
+    cuckoo.destroy(move small)
+    // Nine keys share one primary and one alternate at the initial mask.
+    let c=cuckoo.create(64,1)
+    let keys:Vec<u64>=[]
+    let key=0u64
+    while keys.len()<9 {
+        let h=cuckoo.mix(key)
+        let x=h^(h>>32)
+        x^=x>>16
+        x^=x>>8
+        if (h&15)==0 && (x&15)==0 {
+            assert(cuckoo.insert(c,key,key+1).ok)
+            keys.push(key)
+        }
+        key+=1
+    }
+    assert(cuckoo.stats(c).growths>0)
+    for i in 0..keys.len() { assert(cuckoo.lookup(c,keys[i]).value==keys[i]+1) }
+    cuckoo.destroy(move c)
+}
+
+@derive(Copy)
+priv struct Event { start:u64,end:u64,op:u64,key:u64,v:u64,got:u64 }
+
+// A candidate is eligible only after all earlier non-overlapping calls.
+// Check every response and both terminal values against a two-key model.
+priv fn legal(events:[Event],done:u64,state:[u64;2],goal:[u64;2]) -> bool {
+    if done==(1u64<<events.len())-1 { return state[0]==goal[0] && state[1]==goal[1] }
+    for i in 0..events.len() {
+        if (done & (1u64<<i))!=0 { continue }
+        let e=events[i]
+        let ready=true
+        for j in 0..events.len() {
+            if (done & (1u64<<j))==0 && events[j].end<e.start {
+                ready=false
+                break
+            }
+        }
+        if !ready { continue }
+        let next=state
+        let old=state[e.key]
+        let out=old
+        if e.op==1 {
+            out=if old==0 { e.v } else { 0u64 }
+            if old==0 { next[e.key]=e.v }
+        } else if e.op==2 { next[e.key]=0 }
+        else if e.op==3 && old!=0 {
+            next[e.key]=e.v
+            out=e.v
+        } else if e.op==4 {
+            next[e.key]+=e.v
+            out=next[e.key]
+        }
+        if e.got==out && legal(events,done | (1u64<<i),next,goal) { return true }
+    }
+    false
+}
+
+priv fn repacked() {
+    let t=cuckoo.create(512,16)
+    for k in 0u64..1600 { assert(cuckoo.insert(t,k,k+1).ok) }
+    let slots=cuckoo.stats(t).capacity
+    assert(slots>512)
+    for target in [512u64,2048,8192,8192] {
+        cuckoo.repack(mut t,target)
+        let s=cuckoo.stats(t)
+        assert(s.size==1600 && s.capacity>=target && s.growths==0 && s.moves==0)
+        if target==8192 { assert(s.capacity==8192) }
+        for k in 0u64..1600 {
+            assert(cuckoo.lookup(t,k).value==k+1)
+            assert(!cuckoo.insert(t,k,0).ok)
+            assert(cuckoo.erase(t,k).value==k+1)
+            assert(cuckoo.upsert(t,k,k+1).ok)
+        }
+    }
+    cuckoo.destroy(move t)
+}
+
+priv fn history(seed:u64) needs { std.tasks.Tasks,std.sys.Stdio } {
+    let t=cuckoo.create(16,2)
+    if seed%2==1 {
+        for k in 0u64..128 { assert(cuckoo.insert(t,k,k).ok) }
+        assert(cuckoo.stats(t).growths>=4)
+        for k in 0u64..128 { assert(cuckoo.erase(t,k).ok) }
+    }
+    let events=Vec.filled(9,Event { start:0,end:0,op:0,key:0,v:0,got:0 })
+    let serial=Atomic.new(0u64)
+    let gate=std.sync.Barrier.new(3)
+    std.tasks.par_for_chunks_mut(mut events,3,|offset:u64,mut row:[Event]| -> () {
+        for j in 0u64..3 {
+            let r=cuckoo.mix(seed*9+offset+j)
+            let k=(r>>16)%2
+            let op=r%5
+            let v=1+offset+j
+            let _=gate.wait()
+            let start=serial.fetch_add(1,.SeqCst)
+            let x=call(t,op,k,v)
+            let end=serial.fetch_add(1,.SeqCst)
+            assert(!x.full && x.ok==(x.value!=0))
+            row[j]=Event { start,end,op,key:k,v,got:x.value }
+        }
+    })
+    let goal=[cuckoo.lookup(t,0).value,cuckoo.lookup(t,1).value]
+    cuckoo.destroy(move t)
+    if !legal(events,0,[0,0],goal) {
+        std.sys.Stdio.eprintln("history seed=$seed goal=${goal[0]},${goal[1]}")
+        for i in 0..events.len() {
+            let e=events[i]
+            std.sys.Stdio.eprintln("${e.start}..${e.end} op=${e.op} k=${e.key} v=${e.v} got=${e.got}")
+        }
+        assert(false)
+    }
+}
+
+// Exercise the versioned storage independently of the growth fallback.
+// Four contenders increment the same key while changing neighboring slots.
+priv fn stable(seed:u64,start:u64) needs { std.tasks.Tasks } {
+    let t=cuckoo.create(start,1)
+    for k in 0u64..768 { assert(cuckoo.insert(t,k,k).ok) }
+    let gate=std.sync.Barrier.new(6)
+    let workers=Vec.filled(6,0u64)
+    std.tasks.par_for_chunks_mut(mut workers,1,|id:u64,mut row:[u64]| -> () {
+        let _=gate.wait()
+        let prev=0u64
+        for j in 0u64..4096 {
+            if id<4 {
+                let k=1+id+4*((j+seed)%128)
+                assert(cuckoo.erase(t,k).value==k)
+                assert(cuckoo.insert(t,k,k).ok)
+                let v=cuckoo.upsert(t,0,1)
+                assert(v.ok && v.value>prev)
+                prev=v.value
+            } else {
+                let x=cuckoo.lookup(t,0)
+                assert(x.ok && x.value>=prev)
+                prev=x.value
+                let k=513+j%255
+                assert(!cuckoo.insert(t,k,0).ok && cuckoo.lookup(t,k).value==k)
+                assert(!cuckoo.update(t,9999,1).ok)
+                let s=cuckoo.stats(t)
+                assert(s.size>=764 && s.size<=768)
+            }
+        }
+        row[0]=prev
+    })
+    let s=cuckoo.stats(t)
+    assert(s.size==768 && s.capacity==1024 && s.growths==(1024/start).trailing_zeros() && cuckoo.lookup(t,0).value==16384)
+    for k in 1u64..768 { assert(cuckoo.lookup(t,k).value==k) }
+    cuckoo.destroy(move t)
+}
+
+priv fn stress(seed:u64) needs { std.tasks.Tasks,std.sys.Stdio } {
+    let parts=if seed%2==0 { 1u64 } else { 64u64 }
+    let t=cuckoo.create(8*parts,parts)
+    let gate=std.sync.Barrier.new(6)
+    let workers=Vec.filled(6,0u64)
+    let n=8192u64
+    let finished=Atomic.new(0u64)
+    for k in 1u64..9 { assert(cuckoo.insert(t,k,k).ok) }
+    std.tasks.par_for_chunks_mut(mut workers,1,|id:u64,mut row:[u64]| -> () {
+        let _=gate.wait()
+        if cuckoo.insert(t,9,id+1).ok { row[0]=1 }
+        if id<4 {
+            for i in 0..n {
+                let k=10+id*n+((i*7919+seed)%n)
+                assert(cuckoo.insert(t,k,k).ok)
+                assert(cuckoo.update(t,k,k+1).ok)
+                if k%3==0 { assert(cuckoo.erase(t,k).value==k+1) }
+                assert(cuckoo.upsert(t,0,1).ok)
+            }
+            let _=finished.fetch_add(1,.Release)
+        } else {
+            let j=0u64
+            let previous=0u64
+            while j<n || finished.load(.Acquire)<4 {
+                let x=cuckoo.lookup(t,0).value
+                assert(x>=previous && x<=4*n)
+                previous=x
+                let k=j%8+1
+                assert(cuckoo.lookup(t,k).value==k)
+                let key=10+cuckoo.mix(j+seed)%(4*n)
+                let r=cuckoo.lookup(t,key)
+                assert(!r.ok || r.value==key || r.value==key+1)
+                j+=1
+            }
+        }
+    })
+    let winners=0u64
+    for i in 0u64..6 { winners+=workers[i] }
+    assert(winners==1 && cuckoo.lookup(t,0).value==4*n)
+    let count=10u64
+    for k in 10u64..10+4*n {
+        let r=cuckoo.lookup(t,k)
+        if k%3==0 { assert(!r.ok) } else {
+            assert(r.ok && r.value==k+1)
+            count+=1
+        }
+    }
+    let s=cuckoo.stats(t)
+    assert(s.size==count && s.growths>0 && s.moves>0)
+    std.sys.Stdio.eprintln("passed seed=$seed parts=$parts keys=$count doubles=${s.growths} moves=${s.moves}")
+    cuckoo.destroy(move t)
+}
+
+pub fn main() needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks } {
+        assert(std.tasks.Tasks.width()>=6)
+        let first=std.num.parse_u64(std.sys.Env.arg(0) ?? "") ?? 1u64
+        let rounds=std.num.parse_u64(std.sys.Env.arg(1) ?? "") ?? 24u64
+        boundaries()
+        repacked()
+        let bad=[Event { start:0,end:1,op:1,key:0,v:5,got:5 },Event { start:2,end:3,op:0,key:0,v:0,got:0 }]
+        assert(!legal(bad,0,[0,0],[5,0]))
+        for seed in first..first+rounds {
+            std.sys.Stdio.eprintln("starting seed=$seed")
+            replay(seed,if seed%2==0 { 1u64 } else { 16u64 })
+            for i in 0u64..32 { history(seed*32+i) }
+            stable(seed,1024)
+            stable(seed,8)
+            stress(seed)
+        }
+    }
+}
